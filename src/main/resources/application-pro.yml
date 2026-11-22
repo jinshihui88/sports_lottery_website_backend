@@ -82,3 +82,17 @@ file:
   upload:
     path: ./uploads/
     max-size: 10MB
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,beans,loggers
+  endpoint:
+    health:
+      show-details: when-authorized
+
+info:
+  app:
+    name: sports-lottery-backend
+    version: 1.0.0
