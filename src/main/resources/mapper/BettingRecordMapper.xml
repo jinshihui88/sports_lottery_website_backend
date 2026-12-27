@@ -9,7 +9,7 @@
             COUNT(*) as betCount,
             SUM(bet_amount) as totalBetAmount,
             SUM(CASE WHEN win_amount IS NOT NULL THEN win_amount ELSE 0 END) as totalWinAmount,
-            SUM(CASE WHEN win_amount IS NOT NULL THEN win_amount ELSE 0 END) - SUM(bet_amount) as netProfit,
+            SUM(CASE WHEN win_amount IS NOT NULL THEN win_amount ELSE 0 END) - SUM(CASE WHEN result = 2 THEN bet_amount ELSE 0 END) as netProfit,
             COUNT(CASE WHEN result = 1 THEN 1 END) as winCount,
             COUNT(CASE WHEN result = 2 THEN 1 END) as loseCount,
             0 as drawCount
@@ -33,7 +33,7 @@
             COUNT(*) as betCount,
             SUM(bet_amount) as totalBetAmount,
             SUM(CASE WHEN win_amount IS NOT NULL THEN win_amount ELSE 0 END) as totalWinAmount,
-            SUM(CASE WHEN win_amount IS NOT NULL THEN win_amount ELSE 0 END) - SUM(bet_amount) as netProfit,
+            SUM(CASE WHEN win_amount IS NOT NULL THEN win_amount ELSE 0 END) - SUM(CASE WHEN result = 2 THEN bet_amount ELSE 0 END) as netProfit,
             COUNT(CASE WHEN result = 1 THEN 1 END) as winCount,
             COUNT(CASE WHEN result = 2 THEN 1 END) as loseCount,
             0 as drawCount,
@@ -58,11 +58,12 @@
             COUNT(*) as betCount,
             SUM(bet_amount) as totalBetAmount,
             SUM(CASE WHEN win_amount IS NOT NULL THEN win_amount ELSE 0 END) as totalWinAmount,
-            SUM(CASE WHEN win_amount IS NOT NULL THEN win_amount ELSE 0 END) - SUM(bet_amount) as netProfit,
+            SUM(CASE WHEN win_amount IS NOT NULL THEN win_amount ELSE 0 END) - SUM(CASE WHEN result = 2 THEN bet_amount ELSE 0 END) as netProfit,
             COUNT(CASE WHEN result = 1 THEN 1 END) as winCount,
             COUNT(CASE WHEN result = 2 THEN 1 END) as loseCount,
             0 as drawCount,
-            ROUND(COUNT(CASE WHEN result = 1 THEN 1 END) * 100.0 / COUNT(*), 2) as winRate
+            ROUND(COUNT(CASE WHEN result = 1 THEN 1 END) * 100.0 / COUNT(*), 2) as winRate,
+            ROUND(AVG(odds), 2) as avgOdds
         FROM betting_record 
         WHERE user_id = #{userId}
             AND deleted = 0

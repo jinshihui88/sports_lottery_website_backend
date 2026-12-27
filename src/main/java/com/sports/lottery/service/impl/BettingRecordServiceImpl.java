@@ -16,7 +16,7 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -96,7 +96,7 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
         record.setResult(request.getResult());
 
         record.setWinAmount(request.getWinAmount());
-        record.setProfitLoss(request.getWinAmount());
+        record.setProfitLoss(calculateProfitLoss(request));
         record.setNotes(request.getNotes());
         record.setSportType(request.getSportType());
         record.setCreateBy(String.valueOf(userId));
@@ -119,7 +119,7 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
             record.setResult(request.getResult());
 
             record.setWinAmount(request.getWinAmount());
-            record.setProfitLoss(request.getWinAmount());
+            record.setProfitLoss(calculateProfitLoss(request));
             record.setNotes(request.getNotes());
             record.setSportType(request.getSportType());
             return record;
@@ -144,6 +144,7 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
         record.setBetAmount(request.getBetAmount());
         record.setResult(request.getResult());
         record.setWinAmount(request.getWinAmount());
+        record.setProfitLoss(calculateProfitLoss(request));
         record.setNotes(request.getNotes());
         record.setSportType(request.getSportType());
         record.setUpdateTime(LocalDateTime.now());
@@ -173,45 +174,68 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
 
         List<BettingRecord> records = list(wrapper);
 
-        Map<String, Object> statistics = new HashMap<>();
-
-        // 总投注次数
-        statistics.put("totalBets", records.size());
-
-        // 总投注金额
-        BigDecimal totalBetAmount = records.stream()
+        // 统一统计口径：win_amount 为净赢利，净收益 = 总中奖金额 - 未中奖投注金额
+        BigDecimal totalAmount = records.stream()
                 .map(BettingRecord::getBetAmount)
                 .filter(amount -> amount != null)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        statistics.put("totalBetAmount", totalBetAmount);
 
-        // 总盈利金额
-        BigDecimal totalWinAmount = records.stream()
+        BigDecimal totalWinning = records.stream()
                 .map(record -> record.getWinAmount() != null ? record.getWinAmount() : BigDecimal.ZERO)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        statistics.put("totalWinAmount", totalWinAmount);
 
-        // 净盈利
-        BigDecimal netProfit = totalWinAmount.subtract(totalBetAmount);
-        statistics.put("netProfit", netProfit);
+        BigDecimal loseBetAmount = records.stream()
+                .filter(record -> RESULT_LOSE.equals(record.getResult()))
+                .map(BettingRecord::getBetAmount)
+                .filter(amount -> amount != null)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // 胜率统计
+        BigDecimal netProfit = totalWinning.subtract(loseBetAmount);
+
+        long totalBets = records.size();
         long winCount = records.stream()
                 .filter(record -> RESULT_WIN.equals(record.getResult()))
                 .count();
         long loseCount = records.stream()
                 .filter(record -> RESULT_LOSE.equals(record.getResult()))
                 .count();
-        long drawCount = 0;
+        long pendingCount = totalBets - winCount - loseCount;
 
+        Map<String, Object> statistics = new LinkedHashMap<>();
+        statistics.put("totalBets", totalBets);
+        statistics.put("totalAmount", totalAmount);
+        statistics.put("totalWinning", totalWinning);
+        statistics.put("netProfit", netProfit);
         statistics.put("winCount", winCount);
         statistics.put("loseCount", loseCount);
-        statistics.put("drawCount", drawCount);
+        statistics.put("pendingCount", pendingCount);
 
-        // 胜率
-        double winRate = records.size() > 0 ? (double) winCount / records.size() * 100 : 0;
+        // 胜率（百分比，保留两位小数）
+        double winRate = totalBets > 0 ? (double) winCount / totalBets * 100 : 0;
         statistics.put("winRate", Math.round(winRate * 100.0) / 100.0);
+
+        // 平均单注金额
+        BigDecimal avgBetAmount = totalBets > 0
+                ? totalAmount.divide(BigDecimal.valueOf(totalBets), 2, java.math.RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+        statistics.put("avgBetAmount", avgBetAmount);
         return statistics;
+    }
+
+    /**
+     * 计算单条记录的盈亏金额。
+     * 约定 win_amount 为净赢利（投注额 ×（赔率 - 1））：
+     * 中奖：+中奖金额；未中奖：-投注金额；待开奖：0。
+     */
+    private BigDecimal calculateProfitLoss(BettingRecordRequest request) {
+        BigDecimal betAmount = request.getBetAmount() != null ? request.getBetAmount() : BigDecimal.ZERO;
+        if (RESULT_WIN.equals(request.getResult())) {
+            return request.getWinAmount() != null ? request.getWinAmount() : BigDecimal.ZERO;
+        }
+        if (RESULT_LOSE.equals(request.getResult())) {
+            return betAmount.negate();
+        }
+        return BigDecimal.ZERO;
     }
 
     @Override
