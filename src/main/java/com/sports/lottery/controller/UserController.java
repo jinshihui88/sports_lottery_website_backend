@@ -92,6 +92,11 @@ public class UserController {
             if (user == null) {
                 return Result.error("用户不存在");
             }
+            // 数据重建或沿用旧 Token 时库中最后登录时间可能为空，补写当前时间避免前端展示为空
+            if (user.getLastLoginTime() == null) {
+                userService.ensureLastLoginTime(user.getId());
+                user.setLastLoginTime(LocalDateTime.now());
+            }
             return Result.success(getUserInfo(user));
         } catch (Exception e) {
             return Result.error("获取用户信息失败");

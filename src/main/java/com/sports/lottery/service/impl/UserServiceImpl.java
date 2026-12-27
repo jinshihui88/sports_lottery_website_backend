@@ -215,4 +215,18 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         }
         return success;
     }
+
+    @Override
+    public void ensureLastLoginTime(Long userId) {
+        User user = getById(userId);
+        if (user == null || user.getLastLoginTime() != null) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        User update = new User();
+        update.setLastLoginTime(now);
+        update(update, new LambdaQueryWrapper<User>().eq(User::getId, userId));
+        // 清除旧登录缓存，避免后续缓存命中时读到空时间
+        redisTemplate.delete(buildLoginCacheKey(user.getUsername()));
+    }
 }

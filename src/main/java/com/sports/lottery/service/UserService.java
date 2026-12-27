@@ -55,4 +55,11 @@ public interface UserService extends IService<User> {
      * @return 修改结果
      */
     boolean changePassword(Long userId, String oldPassword, String newPassword);
+
+    /**
+     * 当用户最后登录时间为空时补写当前时间（用于沿用有效 Token 但库中时间缺失的场景）
+     *
+     * @param userId 用户ID
+     */
+    void ensureLastLoginTime(Long userId);
 }
