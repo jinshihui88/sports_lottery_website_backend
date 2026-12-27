@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.sports.lottery.dto.BettingRecordQuery;
 import com.sports.lottery.dto.BettingRecordRequest;
+import com.sports.lottery.dto.DisciplineStatisticsResponse;
 import com.sports.lottery.entity.BettingRecord;
 import com.sports.lottery.mapper.BettingRecordMapper;
 import com.sports.lottery.service.BettingRecordService;
@@ -14,11 +15,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 投注记录服务实现类
@@ -37,6 +42,9 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
     /** 投注结果：未中奖 */
     private static final Integer RESULT_LOSE = 2;
 
+    /** 预设投注理由及展示顺序 */
+    private static final List<String> REASON_ORDER = List.of("情报", "模型", "跟单", "感觉");
+
     private final BettingRecordMapper bettingRecordMapper;
 
     @Override
@@ -50,12 +58,12 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
         }
 
         // 日期范围条件
-        /*if (query.getStartDate() != null) {
-            wrapper.ge("match_date", query.getStartDate());
+        if (query.getStartDate() != null) {
+            wrapper.ge(BettingRecord::getBetDate, query.getStartDate());
         }
         if (query.getEndDate() != null) {
-            wrapper.le("match_date", query.getEndDate());
-        }*/
+            wrapper.le(BettingRecord::getBetDate, query.getEndDate());
+        }
 
         // 运动类型条件
         if (StringUtils.hasText(query.getSportType())) {
@@ -99,6 +107,9 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
         record.setProfitLoss(calculateProfitLoss(request));
         record.setNotes(request.getNotes());
         record.setSportType(request.getSportType());
+        record.setReasonType(request.getReasonType());
+        record.setConfidence(request.getConfidence());
+        record.setIsPlanned(request.getIsPlanned());
         record.setCreateBy(String.valueOf(userId));
         return save(record);
     }
@@ -122,6 +133,9 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
             record.setProfitLoss(calculateProfitLoss(request));
             record.setNotes(request.getNotes());
             record.setSportType(request.getSportType());
+            record.setReasonType(request.getReasonType());
+            record.setConfidence(request.getConfidence());
+            record.setIsPlanned(request.getIsPlanned());
             return record;
         }).collect(java.util.stream.Collectors.toList());
         return saveBatch(records);
@@ -147,6 +161,9 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
         record.setProfitLoss(calculateProfitLoss(request));
         record.setNotes(request.getNotes());
         record.setSportType(request.getSportType());
+        record.setReasonType(request.getReasonType());
+        record.setConfidence(request.getConfidence());
+        record.setIsPlanned(request.getIsPlanned());
         record.setUpdateTime(LocalDateTime.now());
         return updateById(record);
     }
@@ -251,6 +268,277 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
     @Override
     public List<Map<String, Object>> getBetTypeStatistics(Long userId, LocalDate startDate, LocalDate endDate) {
         return bettingRecordMapper.getBetTypeStatistics(userId, startDate, endDate);
+    }
+
+    @Override
+    public DisciplineStatisticsResponse getDisciplineStatistics(Long userId) {
+        List<BettingRecord> records = list(new LambdaQueryWrapper<BettingRecord>()
+                .eq(BettingRecord::getUserId, userId)
+                .orderByAsc(BettingRecord::getBetDate)
+                .orderByAsc(BettingRecord::getId));
+
+        DisciplineStatisticsResponse response = new DisciplineStatisticsResponse();
+        int totalBets = records.size();
+        response.setTotalBets(totalBets);
+
+        if (totalBets == 0) {
+            response.setDimensions(buildDimensions(0, 0, 0, 0, 0, false, false));
+            response.setInsights(List.of("还没有投注记录，先添加几笔，再来看你的纪律画像。"));
+            return response;
+        }
+
+        // 纪律字段填写情况
+        long filledCount = records.stream()
+                .filter(r -> r.getIsPlanned() != null || r.getConfidence() != null || StringUtils.hasText(r.getReasonType()))
+                .count();
+        long completeCount = records.stream()
+                .filter(r -> r.getIsPlanned() != null && r.getConfidence() != null && StringUtils.hasText(r.getReasonType()))
+                .count();
+        response.setFilledCount((int) filledCount);
+        response.setFillRate(round2(filledCount * 100.0 / totalBets));
+
+        // 1. 计划性：计划内投注占比
+        List<BettingRecord> plannedTagged = records.stream().filter(r -> r.getIsPlanned() != null).toList();
+        boolean hasPlanData = !plannedTagged.isEmpty();
+        long plannedCount = plannedTagged.stream().filter(r -> Integer.valueOf(1).equals(r.getIsPlanned())).count();
+        int planScore = hasPlanData ? (int) Math.round(plannedCount * 100.0 / plannedTagged.size()) : 0;
+
+        // 2. 克制力：单日投注不超过 3 笔得满分，每超 1 笔扣 20 分
+        Map<LocalDate, List<BettingRecord>> byDate = records.stream()
+                .collect(Collectors.groupingBy(BettingRecord::getBetDate, LinkedHashMap::new, Collectors.toList()));
+        int overLimitDays = 0;
+        int maxBetsPerDay = 0;
+        int dayScoreSum = 0;
+        for (List<BettingRecord> dayRecords : byDate.values()) {
+            int count = dayRecords.size();
+            maxBetsPerDay = Math.max(maxBetsPerDay, count);
+            if (count > 3) {
+                overLimitDays++;
+            }
+            dayScoreSum += Math.max(0, 100 - Math.max(0, count - 3) * 20);
+        }
+        int restraintScore = byDate.isEmpty() ? 0 : (int) Math.round(dayScoreSum * 1.0 / byDate.size());
+
+        // 3. 追单控制：同一天内上一笔未中奖、下一笔金额增加即视为追单
+        int chaseCount = 0;
+        int followUps = 0;
+        double chaseRatioSum = 0;
+        for (List<BettingRecord> dayRecords : byDate.values()) {
+            for (int i = 1; i < dayRecords.size(); i++) {
+                followUps++;
+                BettingRecord prev = dayRecords.get(i - 1);
+                BettingRecord curr = dayRecords.get(i);
+                if (!RESULT_LOSE.equals(prev.getResult())) {
+                    continue;
+                }
+                BigDecimal prevAmount = prev.getBetAmount() != null ? prev.getBetAmount() : BigDecimal.ZERO;
+                BigDecimal currAmount = curr.getBetAmount() != null ? curr.getBetAmount() : BigDecimal.ZERO;
+                if (prevAmount.compareTo(BigDecimal.ZERO) > 0 && currAmount.compareTo(prevAmount) > 0) {
+                    chaseCount++;
+                    chaseRatioSum += currAmount.subtract(prevAmount)
+                            .divide(prevAmount, 4, RoundingMode.HALF_UP).doubleValue() * 100;
+                }
+            }
+        }
+        int chaseScore = followUps > 0 ? (int) Math.round((1 - (double) chaseCount / followUps) * 100) : 100;
+
+        // 4. 信心校准：高信心(4-5)与低信心(1-2)的胜率差
+        List<BettingRecord> confidenceTagged = records.stream().filter(r -> r.getConfidence() != null).toList();
+        boolean hasConfidenceData = !confidenceTagged.isEmpty();
+        List<BettingRecord> highConfidence = confidenceTagged.stream().filter(r -> r.getConfidence() >= 4).toList();
+        List<BettingRecord> lowConfidence = confidenceTagged.stream().filter(r -> r.getConfidence() <= 2).toList();
+        double highWinRate = highConfidence.isEmpty() ? -1 : winRateOf(highConfidence);
+        double lowWinRate = lowConfidence.isEmpty() ? -1 : winRateOf(lowConfidence);
+        int calibrationScore = 0;
+        if (hasConfidenceData) {
+            if (highWinRate >= 0 && lowWinRate >= 0) {
+                double gap = highWinRate - lowWinRate;
+                calibrationScore = (int) Math.round(Math.max(0, Math.min(100, 50 + gap * 50)));
+            } else {
+                // 只覆盖高信心或低信心一端时给中性分
+                calibrationScore = 50;
+            }
+        }
+
+        // 5. 记录完整度：理由/信心/计划三项齐全的占比
+        int completenessScore = (int) Math.round(completeCount * 100.0 / totalBets);
+
+        // 综合评分：只统计已有数据的维度；克制力、追单控制、完整度始终参与
+        double weightSum = 0;
+        double scoreSum = 0;
+        weightSum += 0.20;
+        scoreSum += restraintScore * 0.20;
+        weightSum += 0.25;
+        scoreSum += chaseScore * 0.25;
+        weightSum += 0.15;
+        scoreSum += completenessScore * 0.15;
+        if (hasPlanData) {
+            weightSum += 0.25;
+            scoreSum += planScore * 0.25;
+        }
+        if (hasConfidenceData) {
+            weightSum += 0.15;
+            scoreSum += calibrationScore * 0.15;
+        }
+        response.setDisciplineScore((int) Math.round(scoreSum / weightSum));
+
+        response.setDimensions(buildDimensions(planScore, restraintScore, chaseScore, calibrationScore, completenessScore, hasPlanData, hasConfidenceData));
+
+        // 分组统计
+        List<DisciplineStatisticsResponse.GroupStat> reasonStats = buildReasonStats(records);
+        response.setReasonStats(reasonStats);
+        response.setConfidenceStats(buildConfidenceStats(confidenceTagged));
+
+        // 自动洞察
+        List<String> insights = new ArrayList<>();
+        if (chaseCount > 0) {
+            insights.add(String.format("未中奖后有 %d 次加注（占后续投注的 %.0f%%，平均加注 %.0f%%），追单会放大亏损，亏损后建议按原金额或停手。",
+                    chaseCount, chaseCount * 100.0 / followUps, chaseRatioSum / chaseCount));
+        } else if (followUps > 0) {
+            insights.add("未发现亏损后加注的情况，亏损后的出手很克制。");
+        }
+        if (overLimitDays > 0) {
+            insights.add(String.format("有 %d 天单日投注超过 3 笔（最多 %d 笔），出手频率偏高，注意控制单日出手次数。", overLimitDays, maxBetsPerDay));
+        }
+
+        List<DisciplineStatisticsResponse.GroupStat> qualified = reasonStats.stream()
+                .filter(s -> s.getBetCount() >= 2)
+                .toList();
+        if (!qualified.isEmpty()) {
+            DisciplineStatisticsResponse.GroupStat best = qualified.stream()
+                    .max(Comparator.comparing(DisciplineStatisticsResponse.GroupStat::getNetProfit)).orElseThrow();
+            DisciplineStatisticsResponse.GroupStat worst = qualified.stream()
+                    .min(Comparator.comparing(DisciplineStatisticsResponse.GroupStat::getNetProfit)).orElseThrow();
+            if (best.getNetProfit().compareTo(BigDecimal.ZERO) > 0) {
+                insights.add(String.format("「%s」类投注 %d 笔，胜率 %.0f%%，净收益 +¥%s，是目前最稳定的出手依据。",
+                        best.getLabel(), best.getBetCount(), best.getWinRate(), best.getNetProfit().toPlainString()));
+            }
+            if (!worst.getLabel().equals(best.getLabel()) && worst.getNetProfit().compareTo(BigDecimal.ZERO) < 0) {
+                insights.add(String.format("「%s」类投注 %d 笔，胜率 %.0f%%，净收益 -¥%s，建议减少这类出手。",
+                        worst.getLabel(), worst.getBetCount(), worst.getWinRate(), worst.getNetProfit().abs().toPlainString()));
+            }
+        }
+
+        if (highWinRate >= 0 && lowWinRate >= 0) {
+            insights.add(String.format("信心 4~5 的投注胜率 %.0f%%，信心 1~2 仅 %.0f%%，%s",
+                    highWinRate * 100, lowWinRate * 100,
+                    highWinRate >= lowWinRate ? "高信心判断更可靠。" : "高信心组反而不如低信心组，信心评估需要校准。"));
+        }
+
+        if (hasPlanData) {
+            List<BettingRecord> planned = plannedTagged.stream().filter(r -> Integer.valueOf(1).equals(r.getIsPlanned())).toList();
+            List<BettingRecord> unplanned = plannedTagged.stream().filter(r -> Integer.valueOf(0).equals(r.getIsPlanned())).toList();
+            StringBuilder sb = new StringBuilder();
+            if (!planned.isEmpty()) {
+                sb.append(String.format("计划内投注 %d 笔，胜率 %.0f%%；", planned.size(), winRateOf(planned) * 100));
+            }
+            if (!unplanned.isEmpty()) {
+                sb.append(String.format("计划外投注 %d 笔，胜率 %.0f%%", unplanned.size(), winRateOf(unplanned) * 100));
+                BigDecimal unplannedProfit = netProfitOf(unplanned);
+                if (unplannedProfit.compareTo(BigDecimal.ZERO) < 0) {
+                    sb.append(String.format("，合计亏损 ¥%s", unplannedProfit.abs().toPlainString()));
+                }
+                sb.append("。");
+            }
+            insights.add(sb.toString().replaceAll("；$", "。").trim());
+        }
+
+        if (completeCount < totalBets) {
+            insights.add(String.format("还有 %d 条记录未填写完整的复盘信息（理由/信心/是否计划内），补录后评分与洞察会更准确。", totalBets - completeCount));
+        }
+        response.setInsights(insights);
+        return response;
+    }
+
+    private List<DisciplineStatisticsResponse.Dimension> buildDimensions(int planScore, int restraintScore, int chaseScore,
+                                                                        int calibrationScore, int completenessScore,
+                                                                        boolean hasPlanData, boolean hasConfidenceData) {
+        List<DisciplineStatisticsResponse.Dimension> dimensions = new ArrayList<>();
+        dimensions.add(new DisciplineStatisticsResponse.Dimension("plan", "计划性", planScore,
+                hasPlanData ? "计划内投注的占比" : "尚未标注是否计划内"));
+        dimensions.add(new DisciplineStatisticsResponse.Dimension("restraint", "克制力", restraintScore,
+                "单日投注不超过 3 笔，超出越多扣分越多"));
+        dimensions.add(new DisciplineStatisticsResponse.Dimension("chase", "追单控制", chaseScore,
+                "未中奖后不追加投注金额"));
+        dimensions.add(new DisciplineStatisticsResponse.Dimension("calibration", "信心校准", calibrationScore,
+                hasConfidenceData ? "高信心投注胜率是否高于低信心" : "尚未填写信心等级"));
+        dimensions.add(new DisciplineStatisticsResponse.Dimension("completeness", "记录完整度", completenessScore,
+                "理由/信心/是否计划内三项齐全的比例"));
+        return dimensions;
+    }
+
+    private List<DisciplineStatisticsResponse.GroupStat> buildReasonStats(List<BettingRecord> records) {
+        Map<String, List<BettingRecord>> grouped = new LinkedHashMap<>();
+        for (String reason : REASON_ORDER) {
+            List<BettingRecord> list = records.stream().filter(r -> reason.equals(r.getReasonType())).toList();
+            if (!list.isEmpty()) {
+                grouped.put(reason, list);
+            }
+        }
+        records.stream()
+                .filter(r -> StringUtils.hasText(r.getReasonType()) && !REASON_ORDER.contains(r.getReasonType()))
+                .collect(Collectors.groupingBy(BettingRecord::getReasonType, LinkedHashMap::new, Collectors.toList()))
+                .forEach(grouped::putIfAbsent);
+
+        List<DisciplineStatisticsResponse.GroupStat> stats = new ArrayList<>();
+        grouped.forEach((label, list) -> stats.add(toGroupStat(label, list)));
+        return stats;
+    }
+
+    private List<DisciplineStatisticsResponse.GroupStat> buildConfidenceStats(List<BettingRecord> confidenceTagged) {
+        List<DisciplineStatisticsResponse.GroupStat> stats = new ArrayList<>();
+        for (int level = 5; level >= 1; level--) {
+            final int current = level;
+            List<BettingRecord> list = confidenceTagged.stream().filter(r -> r.getConfidence() == current).toList();
+            if (!list.isEmpty()) {
+                stats.add(toGroupStat(current + " 星", list));
+            }
+        }
+        return stats;
+    }
+
+    private DisciplineStatisticsResponse.GroupStat toGroupStat(String label, List<BettingRecord> list) {
+        DisciplineStatisticsResponse.GroupStat stat = new DisciplineStatisticsResponse.GroupStat();
+        stat.setLabel(label);
+        stat.setBetCount(list.size());
+        long winCount = list.stream().filter(r -> RESULT_WIN.equals(r.getResult())).count();
+        stat.setWinCount((int) winCount);
+        stat.setWinRate(round2(list.isEmpty() ? 0 : winCount * 100.0 / list.size()));
+        stat.setTotalAmount(sumBetAmount(list));
+        stat.setNetProfit(netProfitOf(list));
+        return stat;
+    }
+
+    private BigDecimal sumBetAmount(List<BettingRecord> list) {
+        return list.stream()
+                .map(BettingRecord::getBetAmount)
+                .filter(amount -> amount != null)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** 净收益：中奖计 win_amount（净赢利），未中奖扣投注金额，待开奖计 0 */
+    private BigDecimal netProfitOf(List<BettingRecord> list) {
+        return list.stream().map(record -> {
+            if (RESULT_WIN.equals(record.getResult())) {
+                return record.getWinAmount() != null ? record.getWinAmount() : BigDecimal.ZERO;
+            }
+            if (RESULT_LOSE.equals(record.getResult())) {
+                return record.getBetAmount() != null ? record.getBetAmount().negate() : BigDecimal.ZERO;
+            }
+            return BigDecimal.ZERO;
+        }).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private double winRateOf(List<BettingRecord> list) {
+        if (list.isEmpty()) {
+            return 0;
+        }
+        long winCount = list.stream().filter(r -> RESULT_WIN.equals(r.getResult())).count();
+        return (double) winCount / list.size();
+    }
+
+    private double round2(double value) {
+        return Math.round(value * 100.0) / 100.0;
     }
 
 }

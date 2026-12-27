@@ -112,6 +112,27 @@ public class BettingRecord {
     @TableField("profit_loss")
     private BigDecimal profitLoss;
 
+    /**
+     * 投注理由：情报/模型/跟单/感觉。
+     */
+    @Schema(description = "投注理由：情报/模型/跟单/感觉")
+    @TableField("reason_type")
+    private String reasonType;
+
+    /**
+     * 信心等级：1-5。
+     */
+    @Schema(description = "信心等级：1-5")
+    @TableField("confidence")
+    private Integer confidence;
+
+    /**
+     * 是否计划内：1-是，0-否。
+     */
+    @Schema(description = "是否计划内：1-是，0-否")
+    @TableField("is_planned")
+    private Integer isPlanned;
+
 
     /**
      * 备注信息。

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.sports.lottery.common.Result;
 import com.sports.lottery.dto.BettingRecordQuery;
 import com.sports.lottery.dto.BettingRecordRequest;
+import com.sports.lottery.dto.DisciplineStatisticsResponse;
 import com.sports.lottery.entity.BettingRecord;
 import com.sports.lottery.service.BettingRecordService;
 import com.sports.lottery.util.JwtUtil;
@@ -321,6 +322,23 @@ public class BettingRecordController {
             return Result.success(statistics);
         } catch (Exception e) {
             return Result.error("获取投注类型统计数据失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 获取纪律复盘统计数据（评分、五维、洞察、理由/信心分组）
+     */
+    @GetMapping("/statistics/discipline")
+    public Result<DisciplineStatisticsResponse> getDisciplineStatistics(HttpServletRequest request) {
+        try {
+            Long userId = getUserIdFromRequest(request);
+            if (userId == null) {
+                return Result.error("未登录");
+            }
+
+            return Result.success(bettingRecordService.getDisciplineStatistics(userId));
+        } catch (Exception e) {
+            return Result.error("获取纪律复盘数据失败：" + e.getMessage());
         }
     }
 

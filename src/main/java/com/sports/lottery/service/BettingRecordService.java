@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.spring.service.IService;
 import com.sports.lottery.dto.BettingRecordQuery;
 import com.sports.lottery.dto.BettingRecordRequest;
+import com.sports.lottery.dto.DisciplineStatisticsResponse;
 import com.sports.lottery.entity.BettingRecord;
 
 import java.time.LocalDate;
@@ -108,4 +109,12 @@ public interface BettingRecordService extends IService<BettingRecord> {
      * @return 投注类型统计数据
      */
     List<Map<String, Object>> getBetTypeStatistics(Long userId, LocalDate startDate, LocalDate endDate);
+
+    /**
+     * 获取纪律复盘统计数据（评分、五维、洞察、理由/信心分组）
+     *
+     * @param userId 用户ID
+     * @return 纪律复盘统计
+     */
+    DisciplineStatisticsResponse getDisciplineStatistics(Long userId);
 }

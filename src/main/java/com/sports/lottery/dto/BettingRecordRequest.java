@@ -3,6 +3,8 @@ package com.sports.lottery.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -101,4 +103,24 @@ public class BettingRecordRequest {
      */
     @Schema(description = "备注")
     private String notes;
+
+    /**
+     * 投注理由：情报/模型/跟单/感觉（选填，用于纪律复盘）。
+     */
+    @Schema(description = "投注理由：情报/模型/跟单/感觉")
+    private String reasonType;
+
+    /**
+     * 信心等级：1-5（选填，用于纪律复盘）。
+     */
+    @Schema(description = "信心等级：1-5")
+    @Min(value = 1, message = "信心等级最小为1")
+    @Max(value = 5, message = "信心等级最大为5")
+    private Integer confidence;
+
+    /**
+     * 是否计划内：1-是，0-否（选填，用于纪律复盘）。
+     */
+    @Schema(description = "是否计划内：1-是，0-否")
+    private Integer isPlanned;
 }
