@@ -3,6 +3,7 @@ package com.sports.lottery.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.spring.service.IService;
 import com.sports.lottery.dto.RecommendRecordQuery;
+import com.sports.lottery.dto.RecommendStatisticsResponse;
 import com.sports.lottery.entity.RecommendRecord;
 
 import java.util.List;
@@ -29,4 +30,12 @@ public interface RecommendRecordService extends IService<RecommendRecord> {
      * @return 去重后的推荐人列表
      */
     List<String> listRecommenders();
+
+    /**
+     * 获取跟单归因统计（推荐人排行榜、收益归因、偏差分析、回测曲线）
+     *
+     * @param userId 用户ID
+     * @return 跟单归因统计
+     */
+    RecommendStatisticsResponse getStatistics(Long userId);
 }

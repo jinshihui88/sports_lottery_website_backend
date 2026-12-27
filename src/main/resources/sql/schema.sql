@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS `user` (
     `password` VARCHAR(255) NOT NULL COMMENT '密码',
     `email` VARCHAR(100) DEFAULT NULL COMMENT '邮箱',
     `nickname` VARCHAR(50) DEFAULT NULL COMMENT '昵称',
-    `avatar` VARCHAR(255) DEFAULT NULL COMMENT '头像URL',
+    `avatar` TEXT DEFAULT NULL COMMENT '头像URL或图片DataURL',
     `status` TINYINT NOT NULL DEFAULT 1 COMMENT '状态：1-正常，0-禁用',
     `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `update_time` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -54,12 +54,15 @@ CREATE TABLE IF NOT EXISTS `betting_record` (
     `bet_content` VARCHAR(200) NOT NULL COMMENT '投注内容',
     `odds` DECIMAL(10,2) NOT NULL COMMENT '赔率',
     `bet_amount` DECIMAL(10,2) NOT NULL COMMENT '投注金额',
-    `result` TINYINT DEFAULT NULL COMMENT '投注结果：1-中奖，2-未中奖',
+    `result` TINYINT DEFAULT NULL COMMENT '投注结果：1-中奖，2-未中奖，3-走水，NULL-待结算',
     `win_amount` DECIMAL(10,2) DEFAULT NULL COMMENT '实际奖金',
     `profit_loss` DECIMAL(10,2) DEFAULT NULL COMMENT '盈亏金额',
     `reason_type` VARCHAR(20) DEFAULT NULL COMMENT '投注理由：情报/模型/跟单/感觉',
     `confidence` TINYINT DEFAULT NULL COMMENT '信心等级：1-5',
     `is_planned` TINYINT DEFAULT NULL COMMENT '是否计划内：1-是，0-否',
+    `risk_override` TINYINT NOT NULL DEFAULT 0 COMMENT '资金守卫拦截后仍记录：1-是，0-否',
+    `home_score` INT DEFAULT NULL COMMENT '结算时主队比分',
+    `away_score` INT DEFAULT NULL COMMENT '结算时客队比分',
     `notes` TEXT COMMENT '备注',
     `create_by` VARCHAR(255) DEFAULT NULL COMMENT '创建人',
     `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -75,6 +78,22 @@ CREATE TABLE IF NOT EXISTS `betting_record` (
     KEY `idx_create_time` (`create_time`),
     CONSTRAINT `fk_betting_record_user` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='投注记录表';
+
+-- 用户资金守卫规则表
+CREATE TABLE IF NOT EXISTS `user_setting` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+    `user_id` BIGINT NOT NULL COMMENT '用户ID',
+    `bankroll` DECIMAL(12,2) NOT NULL DEFAULT 20000.00 COMMENT '设定本金',
+    `max_single_bet_pct` DECIMAL(5,2) NOT NULL DEFAULT 5.00 COMMENT '单注上限占本金百分比',
+    `daily_stop_loss` DECIMAL(12,2) NOT NULL DEFAULT 3000.00 COMMENT '单日止损金额',
+    `weekly_stop_loss` DECIMAL(12,2) NOT NULL DEFAULT 8000.00 COMMENT '单周止损金额',
+    `cooldown_losses` INT NOT NULL DEFAULT 3 COMMENT '连亏冷静期笔数',
+    `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `update_time` DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_user_setting_user` (`user_id`),
+    CONSTRAINT `fk_user_setting_user` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户资金守卫规则表';
 
 -- 字典类型表
 CREATE TABLE IF NOT EXISTS `sys_dict_type` (

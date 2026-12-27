@@ -3,6 +3,7 @@ package com.sports.lottery.controller;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.sports.lottery.common.Result;
 import com.sports.lottery.dto.RecommendRecordQuery;
+import com.sports.lottery.dto.RecommendStatisticsResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -154,6 +155,22 @@ public class RecommendRecordController {
         } catch (Exception e) {
             e.printStackTrace();
             throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * 获取跟单归因统计（推荐人排行榜、收益归因、偏差分析、回测曲线）
+     */
+    @GetMapping("/statistics")
+    @Operation(summary = "跟单归因统计", description = "按推荐人统计胜率/连红/模拟收益，归因实际投注盈亏并识别偏差")
+    public Result<RecommendStatisticsResponse> statistics(HttpServletRequest request) {
+        try {
+            Long userId = getUserId(request);
+            if (userId == null) return Result.error("未登录");
+            return Result.success(recommendRecordService.getStatistics(userId));
+        } catch (Exception e) {
+            e.printStackTrace();
+            return Result.error("获取跟单归因统计失败：" + e.getMessage());
         }
     }
 

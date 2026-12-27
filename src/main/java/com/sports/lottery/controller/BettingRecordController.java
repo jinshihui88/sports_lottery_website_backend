@@ -5,6 +5,8 @@ import com.sports.lottery.common.Result;
 import com.sports.lottery.dto.BettingRecordQuery;
 import com.sports.lottery.dto.BettingRecordRequest;
 import com.sports.lottery.dto.DisciplineStatisticsResponse;
+import com.sports.lottery.dto.RiskStatisticsResponse;
+import com.sports.lottery.dto.SettleRequest;
 import com.sports.lottery.entity.BettingRecord;
 import com.sports.lottery.service.BettingRecordService;
 import com.sports.lottery.util.JwtUtil;
@@ -236,6 +238,40 @@ public class BettingRecordController {
     }
 
     /**
+     * 查询待结算（待开奖）记录
+     */
+    @GetMapping("/records/pending")
+    public Result<List<BettingRecord>> getPendingRecords(HttpServletRequest request) {
+        try {
+            Long userId = getUserIdFromRequest(request);
+            if (userId == null) {
+                return Result.error("未登录");
+            }
+            return Result.success(bettingRecordService.getPendingRecords(userId));
+        } catch (Exception e) {
+            return Result.error("获取待结算记录失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 批量结算投注记录（中奖/未中奖/走水）
+     */
+    @PostMapping("/records/settle")
+    public Result<String> settleRecords(@Validated @RequestBody List<SettleRequest> requests, HttpServletRequest request) {
+        try {
+            Long userId = getUserIdFromRequest(request);
+            if (userId == null) {
+                return Result.error("未登录");
+            }
+            return bettingRecordService.settleRecords(userId, requests)
+                    ? Result.success("结算成功")
+                    : Result.error("没有需要结算的记录");
+        } catch (Exception e) {
+            return Result.error("结算失败：" + e.getMessage());
+        }
+    }
+
+    /**
      * 获取用户统计数据
      *
      * @param startDate 开始日期
@@ -339,6 +375,22 @@ public class BettingRecordController {
             return Result.success(bettingRecordService.getDisciplineStatistics(userId));
         } catch (Exception e) {
             return Result.error("获取纪律复盘数据失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 获取资金守卫 / 风险仪表盘统计
+     */
+    @GetMapping("/statistics/risk")
+    public Result<RiskStatisticsResponse> getRiskStatistics(HttpServletRequest request) {
+        try {
+            Long userId = getUserIdFromRequest(request);
+            if (userId == null) {
+                return Result.error("未登录");
+            }
+            return Result.success(bettingRecordService.getRiskStatistics(userId));
+        } catch (Exception e) {
+            return Result.error("获取风险统计失败：" + e.getMessage());
         }
     }
 

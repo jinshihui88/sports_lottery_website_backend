@@ -178,6 +178,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     
     @Override
     public boolean updateUserInfo(User user) {
+        // 资料更新接口不允许修改密码与账户状态
+        user.setPassword(null);
+        user.setStatus(null);
         user.setUpdateTime(LocalDateTime.now());
         boolean success = updateById(user);
         if (success) {

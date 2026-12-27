@@ -1,5 +1,6 @@
 package com.sports.lottery.service.impl;
 
+import com.sports.lottery.mapper.BettingRecordMapper;
 import com.sports.lottery.mapper.RecommendRecordMapper;
 import org.apache.ibatis.annotations.Select;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,11 +25,14 @@ class RecommendRecordServiceImplTest {
     @Mock
     private RecommendRecordMapper recommendRecordMapper;
 
+    @Mock
+    private BettingRecordMapper bettingRecordMapper;
+
     private RecommendRecordServiceImpl recommendRecordService;
 
     @BeforeEach
     void setUp() {
-        recommendRecordService = new RecommendRecordServiceImpl();
+        recommendRecordService = new RecommendRecordServiceImpl(bettingRecordMapper);
         ReflectionTestUtils.setField(recommendRecordService, "baseMapper", recommendRecordMapper);
     }
 

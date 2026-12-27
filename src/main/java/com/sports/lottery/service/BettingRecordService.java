@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.spring.service.IService;
 import com.sports.lottery.dto.BettingRecordQuery;
 import com.sports.lottery.dto.BettingRecordRequest;
 import com.sports.lottery.dto.DisciplineStatisticsResponse;
+import com.sports.lottery.dto.RiskStatisticsResponse;
+import com.sports.lottery.dto.SettleRequest;
 import com.sports.lottery.entity.BettingRecord;
 
 import java.time.LocalDate;
@@ -117,4 +119,18 @@ public interface BettingRecordService extends IService<BettingRecord> {
      * @return 纪律复盘统计
      */
     DisciplineStatisticsResponse getDisciplineStatistics(Long userId);
+
+    /**
+     * 获取资金守卫 / 风险仪表盘统计
+     *
+     * @param userId 用户ID
+     * @return 风险统计
+     */
+    RiskStatisticsResponse getRiskStatistics(Long userId);
+
+    /** 查询待结算（result 为空）的投注记录 */
+    List<BettingRecord> getPendingRecords(Long userId);
+
+    /** 批量结算投注记录 */
+    boolean settleRecords(Long userId, List<SettleRequest> requests);
 }

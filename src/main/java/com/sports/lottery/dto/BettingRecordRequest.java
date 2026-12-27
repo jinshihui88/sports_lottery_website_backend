@@ -123,4 +123,10 @@ public class BettingRecordRequest {
      */
     @Schema(description = "是否计划内：1-是，0-否")
     private Integer isPlanned;
+
+    /**
+     * 资金守卫拦截后仍强行记录：1-是，0-否（选填，用于复盘留痕）
+     */
+    @Schema(description = "资金守卫超限仍记录：1-是，0-否")
+    private Integer riskOverride;
 }

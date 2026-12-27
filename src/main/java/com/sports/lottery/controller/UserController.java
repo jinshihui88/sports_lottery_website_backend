@@ -184,8 +184,8 @@ public class UserController {
         userInfo.put("nickname", user.getNickname());
         userInfo.put("avatar", user.getAvatar());
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-        userInfo.put("createTime", user.getCreateTime().format(formatter));
-        userInfo.put("lastLoginTime", user.getLastLoginTime().format(formatter));
+        userInfo.put("createTime", user.getCreateTime() != null ? user.getCreateTime().format(formatter) : null);
+        userInfo.put("lastLoginTime", user.getLastLoginTime() != null ? user.getLastLoginTime().format(formatter) : null);
         return userInfo;
     }
 }

@@ -7,17 +7,24 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.sports.lottery.dto.BettingRecordQuery;
 import com.sports.lottery.dto.BettingRecordRequest;
 import com.sports.lottery.dto.DisciplineStatisticsResponse;
+import com.sports.lottery.dto.RiskStatisticsResponse;
+import com.sports.lottery.dto.SettleRequest;
 import com.sports.lottery.entity.BettingRecord;
+import com.sports.lottery.entity.UserSetting;
 import com.sports.lottery.mapper.BettingRecordMapper;
 import com.sports.lottery.service.BettingRecordService;
+import com.sports.lottery.service.UserSettingService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -42,10 +49,14 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
     /** 投注结果：未中奖 */
     private static final Integer RESULT_LOSE = 2;
 
+    /** 投注结果：走水（本金退回，不计盈亏） */
+    private static final Integer RESULT_PUSH = 3;
+
     /** 预设投注理由及展示顺序 */
     private static final List<String> REASON_ORDER = List.of("情报", "模型", "跟单", "感觉");
 
     private final BettingRecordMapper bettingRecordMapper;
+    private final UserSettingService userSettingService;
 
     @Override
     public IPage<BettingRecord> getRecordPage(BettingRecordQuery query) {
@@ -110,6 +121,7 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
         record.setReasonType(request.getReasonType());
         record.setConfidence(request.getConfidence());
         record.setIsPlanned(request.getIsPlanned());
+        record.setRiskOverride(request.getRiskOverride());
         record.setCreateBy(String.valueOf(userId));
         return save(record);
     }
@@ -136,6 +148,7 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
             record.setReasonType(request.getReasonType());
             record.setConfidence(request.getConfidence());
             record.setIsPlanned(request.getIsPlanned());
+        record.setRiskOverride(request.getRiskOverride());
             return record;
         }).collect(java.util.stream.Collectors.toList());
         return saveBatch(records);
@@ -164,6 +177,7 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
         record.setReasonType(request.getReasonType());
         record.setConfidence(request.getConfidence());
         record.setIsPlanned(request.getIsPlanned());
+        record.setRiskOverride(request.getRiskOverride());
         record.setUpdateTime(LocalDateTime.now());
         return updateById(record);
     }
@@ -216,7 +230,12 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
         long loseCount = records.stream()
                 .filter(record -> RESULT_LOSE.equals(record.getResult()))
                 .count();
-        long pendingCount = totalBets - winCount - loseCount;
+        long pushCount = records.stream()
+                .filter(record -> RESULT_PUSH.equals(record.getResult()))
+                .count();
+        long pendingCount = records.stream()
+                .filter(record -> record.getResult() == null)
+                .count();
 
         Map<String, Object> statistics = new LinkedHashMap<>();
         statistics.put("totalBets", totalBets);
@@ -225,10 +244,12 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
         statistics.put("netProfit", netProfit);
         statistics.put("winCount", winCount);
         statistics.put("loseCount", loseCount);
+        statistics.put("pushCount", pushCount);
         statistics.put("pendingCount", pendingCount);
 
-        // 胜率（百分比，保留两位小数）
-        double winRate = totalBets > 0 ? (double) winCount / totalBets * 100 : 0;
+        // 胜率（百分比，保留两位小数；分母为已结算场次，不含待开奖与走水）
+        long settledCount = winCount + loseCount;
+        double winRate = settledCount > 0 ? (double) winCount / settledCount * 100 : 0;
         statistics.put("winRate", Math.round(winRate * 100.0) / 100.0);
 
         // 平均单注金额
@@ -539,6 +560,223 @@ public class BettingRecordServiceImpl extends ServiceImpl<BettingRecordMapper, B
 
     private double round2(double value) {
         return Math.round(value * 100.0) / 100.0;
+    }
+
+    @Override
+    public RiskStatisticsResponse getRiskStatistics(Long userId) {
+        UserSetting setting = userSettingService.getOrDefault(userId);
+        RiskStatisticsResponse response = new RiskStatisticsResponse();
+        response.setBankroll(setting.getBankroll());
+        response.setMaxSingleBetPct(setting.getMaxSingleBetPct());
+        response.setDailyStopLoss(setting.getDailyStopLoss());
+        response.setWeeklyStopLoss(setting.getWeeklyStopLoss());
+        response.setCooldownLosses(setting.getCooldownLosses());
+        response.setMaxSingleBetAmount(setting.getBankroll()
+                .multiply(setting.getMaxSingleBetPct())
+                .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP));
+
+        List<BettingRecord> records = list(new LambdaQueryWrapper<BettingRecord>()
+                .eq(BettingRecord::getUserId, userId)
+                .orderByAsc(BettingRecord::getBetDate)
+                .orderByAsc(BettingRecord::getId));
+
+        LocalDate today = LocalDate.now();
+        LocalDate weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        LocalDate weekEnd = weekStart.plusDays(6);
+        LocalDate monthStart = today.withDayOfMonth(1);
+
+        BigDecimal todayBetAmount = BigDecimal.ZERO;
+        BigDecimal todayNetProfit = BigDecimal.ZERO;
+        BigDecimal weekBetAmount = BigDecimal.ZERO;
+        BigDecimal weekNetProfit = BigDecimal.ZERO;
+        BigDecimal monthBetAmount = BigDecimal.ZERO;
+        BigDecimal monthNetProfit = BigDecimal.ZERO;
+        int riskOverrideCount = 0;
+
+        // 权益曲线与回撤（初始权益 = 设定本金，逐笔加减盈亏）
+        BigDecimal equity = setting.getBankroll();
+        BigDecimal peak = setting.getBankroll();
+        BigDecimal maxDrawdown = BigDecimal.ZERO;
+        BigDecimal peakAtMax = peak;
+
+        for (BettingRecord record : records) {
+            LocalDate betDate = record.getBetDate();
+            BigDecimal betAmount = record.getBetAmount() != null ? record.getBetAmount() : BigDecimal.ZERO;
+            BigDecimal profit = singleProfit(record);
+
+            if (betDate != null && !betDate.isAfter(today) && !betDate.isBefore(today)) {
+                todayBetAmount = todayBetAmount.add(betAmount);
+                todayNetProfit = todayNetProfit.add(profit);
+            }
+            if (betDate != null && !betDate.isBefore(weekStart) && !betDate.isAfter(weekEnd)) {
+                weekBetAmount = weekBetAmount.add(betAmount);
+                weekNetProfit = weekNetProfit.add(profit);
+            }
+            if (betDate != null && !betDate.isBefore(monthStart) && !betDate.isAfter(today)) {
+                monthBetAmount = monthBetAmount.add(betAmount);
+                monthNetProfit = monthNetProfit.add(profit);
+            }
+            if (Integer.valueOf(1).equals(record.getRiskOverride())) {
+                riskOverrideCount++;
+            }
+
+            equity = equity.add(profit);
+            if (equity.compareTo(peak) > 0) {
+                peak = equity;
+            }
+            BigDecimal drawdown = peak.subtract(equity);
+            if (drawdown.compareTo(maxDrawdown) > 0) {
+                maxDrawdown = drawdown;
+                peakAtMax = peak;
+            }
+        }
+
+        BigDecimal currentDrawdown = peak.subtract(equity);
+        BigDecimal maxDrawdownPct = peakAtMax.compareTo(BigDecimal.ZERO) > 0
+                ? maxDrawdown.multiply(BigDecimal.valueOf(100)).divide(peakAtMax, 2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+
+        BigDecimal todayLoss = todayNetProfit.compareTo(BigDecimal.ZERO) < 0 ? todayNetProfit.negate() : BigDecimal.ZERO;
+        BigDecimal weekLoss = weekNetProfit.compareTo(BigDecimal.ZERO) < 0 ? weekNetProfit.negate() : BigDecimal.ZERO;
+        BigDecimal dailyRemaining = setting.getDailyStopLoss().subtract(todayLoss).max(BigDecimal.ZERO);
+        BigDecimal weeklyRemaining = setting.getWeeklyStopLoss().subtract(weekLoss).max(BigDecimal.ZERO);
+
+        // 当前连盈/连亏（从最后一笔往前数，跳过待开奖）
+        int streak = 0;
+        for (int i = records.size() - 1; i >= 0; i--) {
+            Integer result = records.get(i).getResult();
+            if (RESULT_WIN.equals(result)) {
+                if (streak < 0) break;
+                streak++;
+            } else if (RESULT_LOSE.equals(result)) {
+                if (streak > 0) break;
+                streak--;
+            }
+        }
+
+        boolean dailyStopTriggered = setting.getDailyStopLoss().compareTo(BigDecimal.ZERO) > 0
+                && todayLoss.compareTo(setting.getDailyStopLoss()) >= 0;
+        boolean weeklyStopTriggered = setting.getWeeklyStopLoss().compareTo(BigDecimal.ZERO) > 0
+                && weekLoss.compareTo(setting.getWeeklyStopLoss()) >= 0;
+        int loseStreak = streak < 0 ? -streak : 0;
+        boolean cooldownTriggered = loseStreak >= setting.getCooldownLosses();
+
+        response.setTodayBetAmount(todayBetAmount);
+        response.setTodayNetProfit(todayNetProfit);
+        response.setTodayLoss(todayLoss);
+        response.setTodayStopRemaining(dailyRemaining);
+        response.setWeekBetAmount(weekBetAmount);
+        response.setWeekNetProfit(weekNetProfit);
+        response.setWeekLoss(weekLoss);
+        response.setWeekStopRemaining(weeklyRemaining);
+        response.setMonthBetAmount(monthBetAmount);
+        response.setMonthNetProfit(monthNetProfit);
+        response.setCurrentDrawdown(currentDrawdown);
+        response.setMaxDrawdown(maxDrawdown);
+        response.setMaxDrawdownPct(maxDrawdownPct);
+        response.setCurrentStreak(streak);
+        response.setStreakType(streak > 0 ? "WIN" : streak < 0 ? "LOSE" : "NONE");
+        response.setCurrentLoseStreak(loseStreak);
+        response.setDailyStopTriggered(dailyStopTriggered);
+        response.setWeeklyStopTriggered(weeklyStopTriggered);
+        response.setCooldownTriggered(cooldownTriggered);
+        response.setRiskOverrideCount(riskOverrideCount);
+
+        List<String> alerts = new ArrayList<>();
+        if (dailyStopTriggered) {
+            alerts.add(String.format("今日已亏 ¥%s，已达单日止损线 ¥%s，建议立即停手复盘。",
+                    todayLoss.toPlainString(), setting.getDailyStopLoss().toPlainString()));
+        } else if (setting.getDailyStopLoss().compareTo(BigDecimal.ZERO) > 0
+                && todayLoss.compareTo(setting.getDailyStopLoss().multiply(BigDecimal.valueOf(0.8))) >= 0) {
+            alerts.add(String.format("今日已亏 ¥%s，距单日止损线仅 ¥%s。",
+                    todayLoss.toPlainString(), dailyRemaining.toPlainString()));
+        }
+        if (weeklyStopTriggered) {
+            alerts.add(String.format("本周已亏 ¥%s，已达单周止损线 ¥%s，建议暂停出手。",
+                    weekLoss.toPlainString(), setting.getWeeklyStopLoss().toPlainString()));
+        } else if (setting.getWeeklyStopLoss().compareTo(BigDecimal.ZERO) > 0
+                && weekLoss.compareTo(setting.getWeeklyStopLoss().multiply(BigDecimal.valueOf(0.8))) >= 0) {
+            alerts.add(String.format("本周已亏 ¥%s，距单周止损线仅 ¥%s。",
+                    weekLoss.toPlainString(), weeklyRemaining.toPlainString()));
+        }
+        if (cooldownTriggered) {
+            alerts.add(String.format("已连续亏损 %d 笔，触发连亏冷静期（阈值 %d 笔），建议先停一停。",
+                    loseStreak, setting.getCooldownLosses()));
+        }
+        if (maxDrawdown.compareTo(BigDecimal.ZERO) > 0) {
+            alerts.add(String.format("当前回撤 ¥%s，历史最大回撤 ¥%s（峰值回落 %s%%）。",
+                    currentDrawdown.toPlainString(), maxDrawdown.toPlainString(), maxDrawdownPct.toPlainString()));
+        }
+        if (riskOverrideCount > 0) {
+            alerts.add(String.format("有 %d 笔在资金守卫拦截后仍强行记录，建议复盘当时的情绪与理由。", riskOverrideCount));
+        }
+        response.setAlerts(alerts);
+
+        if (dailyStopTriggered || weeklyStopTriggered || cooldownTriggered) {
+            response.setRiskLevel("danger");
+        } else if (!alerts.isEmpty()) {
+            response.setRiskLevel("warning");
+        } else {
+            response.setRiskLevel("safe");
+        }
+        return response;
+    }
+
+    @Override
+    public List<BettingRecord> getPendingRecords(Long userId) {
+        return list(new LambdaQueryWrapper<BettingRecord>()
+                .eq(BettingRecord::getUserId, userId)
+                .isNull(BettingRecord::getResult)
+                .orderByAsc(BettingRecord::getBetDate)
+                .orderByAsc(BettingRecord::getId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean settleRecords(Long userId, List<SettleRequest> requests) {
+        if (requests == null || requests.isEmpty()) {
+            return false;
+        }
+        for (SettleRequest req : requests) {
+            BettingRecord record = getById(req.getId());
+            if (record == null || !userId.equals(record.getUserId())) {
+                throw new RuntimeException("包含不存在或无权限的记录");
+            }
+            BigDecimal betAmount = record.getBetAmount() != null ? record.getBetAmount() : BigDecimal.ZERO;
+            BigDecimal winAmount = BigDecimal.ZERO;
+            BigDecimal profitLoss = BigDecimal.ZERO;
+
+            if (Integer.valueOf(1).equals(req.getResult())) {
+                // 中奖净赢利 = 投注额 ×（赔率 - 1），允许手动覆盖
+                BigDecimal odds = record.getOdds() != null ? record.getOdds() : BigDecimal.ONE;
+                winAmount = req.getWinAmount() != null ? req.getWinAmount()
+                        : betAmount.multiply(odds.subtract(BigDecimal.ONE)).setScale(2, RoundingMode.HALF_UP);
+                profitLoss = winAmount;
+            } else if (Integer.valueOf(2).equals(req.getResult())) {
+                profitLoss = betAmount.negate();
+            }
+            // 走水（3）：win_amount = 0、profit_loss = 0，净收益与胜率均不计入
+
+            record.setResult(req.getResult());
+            record.setWinAmount(winAmount);
+            record.setProfitLoss(profitLoss);
+            record.setHomeScore(req.getHomeScore());
+            record.setAwayScore(req.getAwayScore());
+            record.setUpdateTime(LocalDateTime.now());
+            updateById(record);
+        }
+        return true;
+    }
+
+    /** 单条记录盈亏：中奖 +win_amount，未中奖 -bet_amount，待开奖 0 */
+    private BigDecimal singleProfit(BettingRecord record) {
+        if (RESULT_WIN.equals(record.getResult())) {
+            return record.getWinAmount() != null ? record.getWinAmount() : BigDecimal.ZERO;
+        }
+        if (RESULT_LOSE.equals(record.getResult())) {
+            return record.getBetAmount() != null ? record.getBetAmount().negate() : BigDecimal.ZERO;
+        }
+        return BigDecimal.ZERO;
     }
 
 }

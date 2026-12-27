@@ -133,6 +133,23 @@ public class BettingRecord {
     @TableField("is_planned")
     private Integer isPlanned;
 
+    /**
+     * 是否在资金守卫拦截后仍强行记录：1-是，0-否
+     */
+    @Schema(description = "资金守卫超限仍记录：1-是，0-否")
+    @TableField("risk_override")
+    private Integer riskOverride;
+
+    /** 结算时记录的主队比分（选填） */
+    @Schema(description = "主队比分")
+    @TableField("home_score")
+    private Integer homeScore;
+
+    /** 结算时记录的客队比分（选填） */
+    @Schema(description = "客队比分")
+    @TableField("away_score")
+    private Integer awayScore;
+
 
     /**
      * 备注信息。
