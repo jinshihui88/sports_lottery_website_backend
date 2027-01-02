@@ -50,6 +50,16 @@
 - 投注类型统计图
 - 日期统计柱状图
 
+### AI 复盘教练（DeepSeek）
+- 按全部/近 7 天/近 30 天/近 90 天/自定义区间生成 AI 复盘报告（结论、亮点、问题诊断、行动建议、风险提示）
+- 报告基于后端统计快照生成，覆盖区间统计、纪律画像、资金守卫、赔率区间、跟单归因与最近明细
+- 支持 SSE 流式输出：复盘生成实时推送进度与增量内容，对话回答逐字输出
+- 对话历史按复盘报告落库（`ai_chat_message`），刷新或重新进入可继续追问，删除报告时级联清理
+- Redis 固定窗口限流：复盘生成与对话分别限制单用户频率，超出返回可读提示
+- 保存复盘历史并可回看、删除
+- 仅做复盘与纪律分析，不预测比赛、不推荐投注
+- 配置项位于 `lottery.ai.*`，API Key 通过环境变量 `DEEPSEEK_API_KEY` 注入（后端进程需能读取到该环境变量）
+
 ## 项目结构
 
 ```
@@ -154,6 +164,29 @@ npm run dev
 - `GET /api/betting/statistics/daily` - 获取日期统计数据
 - `GET /api/betting/statistics/league` - 获取联赛统计数据
 - `GET /api/betting/statistics/bettype` - 获取投注类型统计数据
+
+### AI 复盘教练相关
+- `POST /api/ai/reviews` - 生成 AI 复盘报告（同步返回）
+- `POST /api/ai/reviews/stream` - 流式生成 AI 复盘报告（SSE，事件：`stage` 阶段提示 / `delta` 模型增量文本 / `done` 报告详情 / `error` 错误信息）
+- `GET /api/ai/reviews` - 分页查询复盘历史
+- `GET /api/ai/reviews/{id}` - 查询复盘报告详情
+- `DELETE /api/ai/reviews/{id}` - 删除复盘报告（同时逻辑删除关联对话）
+- `POST /api/ai/chat` - 围绕复盘报告追问（同步返回，自动保存对话历史）
+- `POST /api/ai/chat/stream` - 流式追问（SSE，事件同复盘流）
+- `GET /api/ai/chat/history?reviewId={id}&limit=50` - 查询指定报告的对话历史（时间正序）
+
+### AI 复盘数据库脚本
+首次启用 AI 复盘教练需执行建表脚本：`src/main/resources/sql/ai_review.sql`、`src/main/resources/sql/ai_chat_message.sql`（均已合入 `schema.sql`）。
+
+### AI 复盘配置
+
+- `lottery.ai.enabled`：是否启用 AI 功能
+- `lottery.ai.base-url`：DeepSeek 接口地址，默认 `https://api.deepseek.com`
+- `lottery.ai.model`：模型名称，默认 `deepseek-chat`
+- `lottery.ai.api-key`：通过 `${DEEPSEEK_API_KEY}` 从环境变量读取，禁止写入代码或提交到仓库
+- `lottery.ai.review-rate-limit` / `lottery.ai.review-rate-window-seconds`：复盘生成限流次数 / 窗口（默认 10 次 / 3600 秒）
+- `lottery.ai.chat-rate-limit` / `lottery.ai.chat-rate-window-seconds`：对话限流次数 / 窗口（默认 20 次 / 60 秒）
+- 限流依赖 Redis（`spring.data.redis`），Redis 异常时自动放行并在日志中告警
 
 ## 默认账户
 

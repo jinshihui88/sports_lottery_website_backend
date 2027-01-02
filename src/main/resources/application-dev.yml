@@ -96,3 +96,24 @@ info:
   app:
     name: sports-lottery-backend
     version: 1.0.0
+
+# AI 复盘教练（DeepSeek）配置
+lottery:
+  ai:
+    enabled: true
+    base-url: https://api.deepseek.com
+    model: deepseek-chat
+    # API Key 从环境变量 DEEPSEEK_API_KEY 读取，禁止写死在配置文件
+    api-key: ${DEEPSEEK_API_KEY:}
+    connect-timeout-ms: 10000
+    read-timeout-ms: 90000
+    review-max-tokens: 2000
+    chat-max-tokens: 900
+    chat-history-limit: 6
+    max-snapshot-records: 30
+    # Redis 限流：复盘生成每用户每窗口最多次数 / 窗口秒数
+    review-rate-limit: 10
+    review-rate-window-seconds: 3600
+    # Redis 限流：对话每用户每窗口最多次数 / 窗口秒数
+    chat-rate-limit: 20
+    chat-rate-window-seconds: 60
